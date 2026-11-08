@@ -387,11 +387,11 @@ class SoundFrontEnd
 			list.update(elapsed);
 
 		#if FLX_KEYBOARD
-		if (FlxG.keys.anyJustReleased(muteKeys))
+		if (FlxG.keys.anyJustPressed(muteKeys))
 			toggleMuted();
-		else if (FlxG.keys.anyJustReleased(volumeUpKeys))
+		else if (FlxG.keys.anyJustPressed(volumeUpKeys))
 			changeVolume(0.1);
-		else if (FlxG.keys.anyJustReleased(volumeDownKeys))
+		else if (FlxG.keys.anyJustPressed(volumeDownKeys))
 			changeVolume(-0.1);
 		#end
 	}
