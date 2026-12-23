@@ -18,8 +18,13 @@ import flixel.util.FlxBitmapDataUtil;
 import flixel.util.FlxColor;
 import flixel.util.FlxDestroyUtil;
 import flixel.util.FlxDirectionFlags;
+import openfl.Lib;
+import openfl.display.Bitmap;
 import openfl.display.BitmapData;
 import openfl.display.BlendMode;
+import openfl.display3D.Context3DTextureFormat;
+import openfl.filters.BitmapFilter;
+import openfl.filters.ShaderFilter;
 import openfl.geom.ColorTransform;
 import openfl.geom.Point;
 import openfl.geom.Rectangle;
@@ -303,7 +308,18 @@ class FlxSprite extends FlxObject
 	#if openfl_legacy
 	@:noCompletion
 	#end
-	public var shader:Dynamic;
+	public var shader(get, set):Dynamic;
+
+	/**
+	 * Just like a FlxCamera has a filters array for multiple shaders
+	 */
+	public var shaders:Array<Dynamic>;
+
+	var _shadersFrame:Null<FlxFrame>;
+	var _shadersSource:Null<BitmapData>;
+	var _shadersOutput:Null<BitmapData>;
+	var _shadersGraphic:Null<FlxGraphic>;
+	var _shadersBitmap:Null<Bitmap>;
 
 	/**
 	 * The actual frame used for sprite rendering
@@ -458,7 +474,31 @@ class FlxSprite extends FlxObject
 		_frame = FlxDestroyUtil.destroy(_frame);
 		_frameGraphic = FlxDestroyUtil.destroy(_frameGraphic);
 
-		shader = null;
+		shaders = null;
+		_shadersFrame = null;
+		if (_shadersBitmap != null)
+		{
+			_shadersBitmap.filters = [];
+			_shadersBitmap.bitmapData = null;
+			_shadersBitmap = null;
+		}
+		_shadersSource = FlxDestroyUtil.dispose(_shadersSource);
+		if (_shadersGraphic != null)
+			_shadersGraphic = FlxDestroyUtil.destroy(_shadersGraphic);
+		else if (_shadersOutput != null)
+			_shadersOutput.dispose();
+		_shadersOutput = null;
+	}
+
+	function get_shader():Dynamic
+	{
+		return (shaders != null && shaders.length > 0) ? shaders[0] : null;
+	}
+
+	function set_shader(value:Dynamic):Dynamic
+	{
+		shaders = value != null ? [value] : [];
+		return value;
 	}
 
 	public function clone():FlxSprite
@@ -826,6 +866,10 @@ class FlxSprite extends FlxObject
 		if (dirty) // rarely
 			calcFrame(useFramePixels);
 
+		_shadersFrame = null;
+		if (FlxG.renderTile && shaders != null && shaders.length > 1)
+			_shadersFrame = renderShaders();
+
 		for (camera in getCamerasLegacy())
 		{
 			if (!camera.visible || !camera.exists || !isOnScreen(camera))
@@ -851,6 +895,54 @@ class FlxSprite extends FlxObject
 		return zoomFactor != 1;
 
 	@:noCompletion
+	function renderShaders():Null<FlxFrame>
+	{
+		var context = Lib.current.stage.context3D;
+		if (context == null || _frame == null || _frame.type == FlxFrameType.EMPTY)
+			return null;
+
+		var w = Math.ceil(_frame.sourceSize.x);
+		var h = Math.ceil(_frame.sourceSize.y);
+		if (w <= 0 || h <= 0)
+			return null;
+
+		if (_shadersSource != null && (_shadersSource.width != w || _shadersSource.height != h))
+			_shadersSource = FlxDestroyUtil.dispose(_shadersSource);
+
+		if (_shadersSource == null)
+			_shadersSource = new BitmapData(w, h, true, 0);
+		else
+			_shadersSource.fillRect(_shadersSource.rect, 0);
+
+		_frame.paint(_shadersSource, _flashPointZero, false, false);
+
+		if (_shadersOutput == null || _shadersOutput.width != w || _shadersOutput.height != h)
+		{
+			if (_shadersGraphic != null)
+				_shadersGraphic = FlxDestroyUtil.destroy(_shadersGraphic);
+			else if (_shadersOutput != null)
+				_shadersOutput.dispose();
+
+			_shadersOutput = BitmapData.fromTexture(context.createRectangleTexture(w, h, Context3DTextureFormat.BGRA, true));
+			_shadersGraphic = FlxGraphic.fromBitmapData(_shadersOutput, false, null, false);
+			_shadersGraphic.persist = true;
+			_shadersGraphic.destroyOnNoUse = false;
+		}
+
+		if (_shadersBitmap == null)
+			_shadersBitmap = new Bitmap();
+
+		var list:Array<BitmapFilter> = [for (chainShader in shaders) new ShaderFilter(cast chainShader)];
+		_shadersBitmap.bitmapData = _shadersSource;
+		_shadersBitmap.filters = list;
+
+		_shadersOutput.fillRect(_shadersOutput.rect, 0);
+		_shadersOutput.draw(_shadersBitmap);
+
+		return _shadersGraphic.imageFrame.frame;
+	}
+
+	@:noCompletion
 	function drawSimple(camera:FlxCamera):Void
 	{
 		getScreenPosition(_point, camera).subtractPoint(offset);
@@ -864,7 +956,10 @@ class FlxSprite extends FlxObject
 	@:noCompletion
 	function drawComplex(camera:FlxCamera):Void
 	{
-		_frame.prepareMatrix(_matrix, FlxFrameAngle.ANGLE_0, checkFlipX(), checkFlipY());
+		var drawFrame = _shadersFrame != null ? _shadersFrame : _frame;
+		var drawShader:Dynamic = _shadersFrame != null ? null : shader;
+
+		drawFrame.prepareMatrix(_matrix, FlxFrameAngle.ANGLE_0, checkFlipX(), checkFlipY());
 		_matrix.translate(-origin.x, -origin.y);
 		_matrix.scale(scale.x, scale.y);
 
@@ -895,7 +990,7 @@ class FlxSprite extends FlxObject
 			_matrix.translate(camera.width / 2, camera.height / 2);
 		}
 
-		camera.drawPixels(_frame, framePixels, _matrix, colorTransform, blend, antialiasing, shader);
+		camera.drawPixels(drawFrame, framePixels, _matrix, colorTransform, blend, antialiasing, drawShader);
 	}
 
 	/**
